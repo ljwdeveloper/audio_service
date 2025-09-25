@@ -59,6 +59,26 @@ import android.util.Log;
  * AudioservicePlugin
  */
 public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
+
+    private static final String TAG = "AudioServicePluginLC";
+
+    private void logSnapshot(String where) {
+        String thread = Thread.currentThread().getName();
+        int clients = clientInterfaces.size();
+        boolean hasBrowser = (mediaBrowser != null);
+        boolean hasController = (mediaController != null);
+        boolean hasActivity = (mainClientInterface != null && mainClientInterface.activity != null);
+        String messengerHash = (flutterPluginBinding != null)
+            ? String.valueOf(System.identityHashCode(flutterPluginBinding.getBinaryMessenger()))
+            : "null";
+        Log.d(TAG, where + " | th=" + thread
+            + " | clients=" + clients
+            + " | hasBrowser=" + hasBrowser
+            + " | hasController=" + hasController
+            + " | hasActivity=" + hasActivity
+            + " | messenger=" + messengerHash);
+    }
+
     private static String flutterEngineId = "audio_service_engine";
     /** Must be called BEFORE any FlutterEngine is created. e.g. in Application class. */
     public static void setFlutterEngineId(String id) {
@@ -68,6 +88,7 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
         return flutterEngineId;
     }
     public static synchronized FlutterEngine getFlutterEngine(Context context) {
+        Log.d(TAG,"getFlutterEngine BEGIN | flutter engine ID: " + flutterEngineId);
         FlutterEngine flutterEngine = FlutterEngineCache.getInstance().get(flutterEngineId);
         if (flutterEngine == null) {
             // XXX: The constructor triggers onAttachedToEngine so this variable doesn't help us.
@@ -110,15 +131,18 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
             flutterEngine.getDartExecutor().executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault());
             FlutterEngineCache.getInstance().put(flutterEngineId, flutterEngine);
         }
+        Log.d(TAG,"getFlutterEngine END | flutter engine ID: " + flutterEngineId);
         return flutterEngine;
     }
 
     public static synchronized void disposeFlutterEngine() {
+        Log.d(TAG,"disposeFlutterEngine BEGIN | flutter engine ID: " + flutterEngineId);
         for (ClientInterface clientInterface : clientInterfaces) {
             if (clientInterface.activity != null) {
                 // Don't destroy the engine if a new activity started and
                 // bound to the service in the time since the previous activity
                 // unbound from it.
+            Log.d(TAG,"disposeFlutterEngine / client interface activity non-null... return!");
                 return;
             }
         }
@@ -126,7 +150,9 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
         if (flutterEngine != null) {
             flutterEngine.destroy();
             FlutterEngineCache.getInstance().remove(flutterEngineId);
+            Log.d(TAG,"disposeFlutterEngine / destroying flutter engine ID: " + flutterEngineId);
         }
+        Log.d(TAG,"disposeFlutterEngine END | flutter engine ID: " + flutterEngineId);
     }
 
     private static final String CHANNEL_CLIENT = "com.ryanheise.audio_service.client.methods";
@@ -212,6 +238,7 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
     private final MediaBrowserCompat.ConnectionCallback connectionCallback = new MediaBrowserCompat.ConnectionCallback() {
         @Override
         public void onConnected() {
+            logSnapshot("browser connection callback / onConnected BEGIN");
             if (applicationContext == null) return; 
             try {
                 MediaSessionCompat.Token token = mediaBrowser.getSessionToken();
@@ -229,16 +256,18 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
                 if (configureResult != null) {
                     configureResult.success(mapOf());
                     configureResult = null;
+                    logSnapshot("browser connection callback / onConnected success");
                 }
             } catch (Exception e) {
-                System.out.println("onConnected error: " + e.getMessage());
+                System.out.println("browser connection callback / onConnected error: " + e.getMessage());
                 e.printStackTrace();
                 if (configureResult != null) {
-                    configureResult.error("onConnected error: " + e.getMessage(), null, null);
+                    configureResult.error("browser connection callback / onConnected error: " + e.getMessage(), null, null);
                 } else {
                     clientInterface.setServiceConnectionFailed(true);
                 }
             }
+            logSnapshot("browser connection callback / onConnected END");
         }
 
         @Override
@@ -264,27 +293,38 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
 
     @Override
     public void onAttachedToEngine(FlutterPluginBinding binding) {
+        logSnapshot("onAttachedToEngine BEGIN");
+        if(clientInterfaces.size() > 0) {
+            logSnapshot("onAttachedToEngine / client interface already exist. returning..");
+            return;
+        }
         flutterPluginBinding = binding;
         clientInterface = new ClientInterface(flutterPluginBinding.getBinaryMessenger());
         clientInterface.setContext(flutterPluginBinding.getApplicationContext());
         clientInterfaces.add(clientInterface);
         if (applicationContext == null) {
+            logSnapshot("onAttachedToEngine / application context null.");
             applicationContext = flutterPluginBinding.getApplicationContext();
         }
         if (audioHandlerInterface == null) {
             // We don't know yet whether this is the right engine that hosts the AudioHandler,
+            logSnapshot("onAttachedToEngine / audio handler interface null");
             // but we need to register a MethodCallHandler now just in case. If we're wrong, we
             // detect and correct this when receiving the "configure" message.
             audioHandlerInterface = new AudioHandlerInterface(flutterPluginBinding.getBinaryMessenger());
             AudioService.init(audioHandlerInterface);
         }
         if (mediaBrowser == null) {
+            logSnapshot("onAttachedToEngine / browser null, connect!");
             connect();
         }
+        logSnapshot("onAttachedToEngine END");
     }
 
     @Override
     public void onDetachedFromEngine(FlutterPluginBinding binding) {
+        String logStr = "onDetachedFromEngine BEGIN / interface size: "+clientInterfaces.size();
+        logSnapshot(logStr);
         if (clientInterfaces.size() == 1) {
             disconnect();
         }
@@ -299,6 +339,7 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
             audioHandlerInterface = null;
         }
         flutterPluginBinding = null;
+        logSnapshot("onDetachedFromEngine END");
     }
 
     //
@@ -307,6 +348,7 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
 
     @Override
     public void onAttachedToActivity(ActivityPluginBinding binding) {
+        logSnapshot("onAttachedToActivity BEGIN");
         activityPluginBinding = binding;
         clientInterface.setActivity(binding.getActivity());
         clientInterface.setContext(binding.getActivity());
@@ -316,64 +358,81 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
         mainClientInterface = clientInterface;
         registerOnNewIntentListener();
         if (mediaController != null) {
+            logSnapshot("onAttachedToActivity / media controller non-null.");
             MediaControllerCompat.setMediaController(mainClientInterface.activity, mediaController);
         }
         if (mediaBrowser == null) {
+            logSnapshot("onAttachedToActivity / media browser null, connect..");
             connect();
         }
 
         Activity activity = mainClientInterface.activity;
         if (clientInterface.wasLaunchedFromRecents()) {
             // We do this to avoid using the old intent.
+            logSnapshot("onAttachedToActivity / was launched from recents, set intent..");
             activity.setIntent(new Intent(Intent.ACTION_MAIN));
         }
         sendNotificationClicked();
+        logSnapshot("onAttachedToActivity END");
     }
 
     @Override
     public void onDetachedFromActivityForConfigChanges() {
+        logSnapshot("onDetachedFromActivityForConfigChanges BEGIN");
         activityPluginBinding.removeOnNewIntentListener(newIntentListener);
         activityPluginBinding = null;
         clientInterface.setActivity(null);
         clientInterface.setContext(flutterPluginBinding.getApplicationContext());
+        logSnapshot("onDetachedFromActivityForConfigChanges END");
     }
 
     @Override
     public void onReattachedToActivityForConfigChanges(ActivityPluginBinding binding) {
+        logSnapshot("onReattachedToActivityForConfigChanges BEGIN");
         activityPluginBinding = binding;
         clientInterface.setActivity(binding.getActivity());
         clientInterface.setContext(binding.getActivity());
         registerOnNewIntentListener();
+        logSnapshot("onReattachedToActivityForConfigChanges END");
     }
 
     @Override
     public void onDetachedFromActivity() {
+        logSnapshot("onDetachedFromActivity BEGIN");
         activityPluginBinding.removeOnNewIntentListener(newIntentListener);
         activityPluginBinding = null;
         newIntentListener = null;
         clientInterface.setActivity(null);
         clientInterface.setContext(flutterPluginBinding.getApplicationContext());
+        String logStr = "onDetachedFromActivity / interface size: "+clientInterfaces.size();
+        logSnapshot(logStr);
         if (clientInterfaces.size() == 1) {
             // This unbinds from the service allowing AudioService.onDestroy to
             // happen which in turn allows the FlutterEngine to be destroyed.
             disconnect();
         }
         if (clientInterface == mainClientInterface) {
+            logSnapshot("onDetachedFromActivity / client interface is main, making null..");
             mainClientInterface = null;
         }
+        logSnapshot("onDetachedFromActivity END");
     }
 
     private void connect() {
+        logSnapshot("connect BEGIN");
         if (mediaBrowser == null) {
             mediaBrowser = new MediaBrowserCompat(applicationContext,
                     new ComponentName(applicationContext, AudioService.class),
                     connectionCallback,
                     null);
             mediaBrowser.connect();
+            logSnapshot("connect to mediaBrowser.");
         }
+        logSnapshot("connect END");
     }
 
     private void disconnect() {
+        logSnapshot("disconnect BEGIN");
         Activity activity = mainClientInterface != null ? mainClientInterface.activity : null;
         if (activity != null) {
             // Since the activity enters paused state, we set the intent with ACTION_MAIN.
@@ -383,11 +442,14 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
         if (mediaController != null) {
             mediaController.unregisterCallback(controllerCallback);
             mediaController = null;
+            logSnapshot("disconnect unregistar callback.");
         }
         if (mediaBrowser != null) {
             mediaBrowser.disconnect();
             mediaBrowser = null;
+            logSnapshot("disconnect to mediaBrowser.");
         }
+        logSnapshot("disconnect END");
     }
 
     private void registerOnNewIntentListener() {
